@@ -60,7 +60,14 @@ export default function App() {
   async function handleAuthedUser(user) {
     const adminFlag = user.user_metadata?.role === 'admin';
     setIsAdmin(adminFlag);
-    const { data } = await supabase.from('participants').select('*').eq('id', user.id).maybeSingle();
+    let { data } = await supabase.from('participants').select('*').eq('id', user.id).maybeSingle();
+    if (!data && !adminFlag) {
+      const name = user.user_metadata?.name || user.email.split('@')[0];
+      const { data: created } = await supabase.from('participants').insert({
+        id: user.id, name, email: user.email.toLowerCase(), paid: false,
+      }).select().single();
+      data = created;
+    }
     setProfile(data);
     setLoading(false);
   }
@@ -87,11 +94,12 @@ export default function App() {
     <div className="min-h-screen bg-white text-slate-900" style={{ fontFamily: 'system-ui, -apple-system, sans-serif' }}>
       <Header view={view} setView={setView} session={session} profile={profile} isAdmin={isAdmin} logout={logout} />
       <main className="max-w-5xl mx-auto px-5 py-8">
-        {view === 'home' && <Home setView={setView} participants={participants} results={results} />}
+        {view === 'home' && <Home setView={setView} session={session} profile={profile} participants={participants} results={results} />}
         {view === 'rules' && <Rules />}
         {view === 'signup' && !session && <Signup setView={setView} reload={loadData} />}
         {view === 'login' && !session && <Login setView={setView} />}
         {view === 'picks' && session && profile && <Picks profile={profile} picks={picks} reload={loadData} />}
+        {view === 'picks' && session && !profile && <div className="text-sm text-slate-600">Setting up your profile… please refresh in a moment.</div>}
         {view === 'leaderboard' && <Leaderboard participants={participants} picks={picks} results={results} />}
         {view === 'admin' && isAdmin && <Admin participants={participants} picks={picks} results={results} reload={loadData} />}
       </main>
@@ -134,7 +142,7 @@ function Header({ view, setView, session, profile, isAdmin, logout }) {
           {navItem('leaderboard', 'Leaderboard')}
           {!session && navItem('signup', 'Join')}
           {!session && navItem('login', 'Sign In')}
-          {session && profile && navItem('picks', 'My Picks')}
+          {session && !isAdmin && navItem('picks', 'My Picks')}
           {isAdmin && navItem('admin', 'Admin')}
         </div>
       </nav>
@@ -142,11 +150,12 @@ function Header({ view, setView, session, profile, isAdmin, logout }) {
   );
 }
 
-function Home({ setView, participants, results }) {
+function Home({ setView, session, profile, participants, results }) {
   const count = participants.length;
   const paid = participants.filter(p => p.paid).length;
   const collected = paid * ENTRY_FEE;
   const prizePool = collected * (1 - ADMIN_FEE_RATE);
+
   return (
     <div>
       <div className="mb-8">
@@ -162,12 +171,18 @@ function Home({ setView, participants, results }) {
       </div>
       <div className="grid md:grid-cols-2 gap-6 mb-8">
         <div className="border border-slate-200 rounded-lg p-6">
-          <h2 className="text-lg font-bold mb-3">Get Started</h2>
+          <h2 className="text-lg font-bold mb-3">{session && profile ? (profile.paid ? "You're In" : 'Almost There') : 'Get Started'}</h2>
           <p className="text-sm text-slate-600 mb-5 leading-relaxed">
-            Register, send your $200 entry to the Treasurer, and submit picks once payment is confirmed.
+            {session && profile
+              ? (profile.paid
+                  ? "You're paid up. Update your picks anytime before each match kicks off."
+                  : "Fill out your bracket now. Send your $200 entry to the Treasurer to lock in your spot on the leaderboard.")
+              : "Register, fill out your bracket, then send your $200 entry to lock in your leaderboard spot."}
           </p>
           <div className="flex flex-col sm:flex-row gap-2">
-            <button onClick={() => setView('signup')} className="bg-emerald-600 text-white px-5 py-2.5 text-sm font-semibold rounded-md hover:bg-emerald-700">Join the Pool</button>
+            <button onClick={() => setView(session ? 'picks' : 'signup')} className="bg-emerald-600 text-white px-5 py-2.5 text-sm font-semibold rounded-md hover:bg-emerald-700">
+              {session ? 'Go to My Picks' : 'Join the Pool'}
+            </button>
             <button onClick={() => setView('rules')} className="border border-slate-300 text-slate-700 px-5 py-2.5 text-sm font-semibold rounded-md hover:bg-slate-50">Read Rules</button>
           </div>
         </div>
@@ -246,13 +261,7 @@ function Signup({ setView, reload }) {
     });
     if (authErr) { setError(authErr.message); setBusy(false); return; }
     if (!data.user) { setError('Sign up failed.'); setBusy(false); return; }
-    const { error: insErr } = await supabase.from('participants').insert({
-      id: data.user.id,
-      name: name.trim(),
-      email: email.trim().toLowerCase(),
-      paid: false,
-    });
-    if (insErr) { setError(insErr.message); setBusy(false); return; }
+    // Profile row will be auto-created by handleAuthedUser when session activates
     await reload();
     setView('picks');
   }
@@ -261,14 +270,14 @@ function Signup({ setView, reload }) {
     <div className="max-w-md">
       <h1 className="text-2xl font-bold mb-2">Register</h1>
       <p className="text-sm text-slate-600 mb-6 leading-relaxed">
-        Reserve your spot. Send your $200 entry via Venmo or Zelle to the Treasurer; your bracket activates once payment is confirmed.
+        Reserve your spot. Fill out your bracket on the next page, then send your $200 entry via Venmo or Zelle to the Treasurer to lock in your leaderboard spot.
       </p>
       <Field label="Full Name" value={name} onChange={setName} />
       <Field label="Email" value={email} onChange={setEmail} type="email" />
       <Field label="Password" value={password} onChange={setPassword} type="password" hint="Min 6 characters." />
       {error && <div className="text-rose-600 text-sm mb-4 flex items-center gap-2"><AlertCircle size={14} />{error}</div>}
       <button onClick={submit} disabled={busy} className="bg-emerald-600 text-white px-6 py-2.5 text-sm font-semibold rounded-md hover:bg-emerald-700 disabled:opacity-50">
-        {busy ? 'Registering…' : 'Register'}
+        {busy ? 'Registering…' : 'Register & Make Picks'}
       </button>
     </div>
   );
@@ -325,12 +334,7 @@ function Picks({ profile, picks, reload }) {
       if (!m) continue;
       if (new Date(m.kickoff) <= new Date()) continue;
       if (pick && pick.score_a !== undefined && pick.score_b !== undefined) {
-        rows.push({
-          participant_id: profile.id,
-          match_id: matchId,
-          score_a: pick.score_a,
-          score_b: pick.score_b,
-        });
+        rows.push({ participant_id: profile.id, match_id: matchId, score_a: pick.score_a, score_b: pick.score_b });
       }
     }
     if (rows.length === 0) { setSavedMsg('Nothing to save'); setSaving(false); setTimeout(()=>setSavedMsg(''),2500); return; }
@@ -341,34 +345,26 @@ function Picks({ profile, picks, reload }) {
     setTimeout(() => setSavedMsg(''), 2500);
   }
 
-  if (!profile.paid) {
-    return (
-      <div className="max-w-2xl">
-        <div className="border-l-4 border-amber-500 bg-amber-50 p-5 rounded-r-md">
-          <div className="flex items-start gap-3">
-            <AlertCircle size={20} className="text-amber-600 mt-0.5 shrink-0" />
-            <div>
-              <div className="font-bold mb-1">Payment Pending</div>
-              <p className="text-sm text-slate-700 leading-relaxed">
-                Your picks unlock once the Commissioner confirms your $200 entry. Send via Venmo or Zelle, then check back.
-              </p>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
   const byStage = SAMPLE_MATCHES.reduce((acc, m) => { (acc[m.stage] = acc[m.stage] || []).push(m); return acc; }, {});
 
   return (
     <div>
+      {!profile.paid && (
+        <div className="border-l-4 border-amber-500 bg-amber-50 p-4 rounded-r-md mb-6">
+          <div className="flex items-start gap-3">
+            <AlertCircle size={20} className="text-amber-600 mt-0.5 shrink-0" />
+            <div className="text-sm text-slate-800 leading-relaxed">
+              <strong>Send your $200 entry to lock in your spot.</strong> Make picks freely now — but you'll only appear on the leaderboard once the Commissioner confirms your payment via Venmo or Zelle.
+            </div>
+          </div>
+        </div>
+      )}
       <div className="flex items-center justify-between mb-6 pb-4 border-b border-slate-200">
         <div>
           <h1 className="text-xl font-bold">My Picks</h1>
           <div className="text-xs text-slate-500 flex items-center gap-2 mt-1">
-            <span className="inline-block w-2 h-2 bg-emerald-600 rounded-full"></span>
-            Paid · {profile.name}
+            <span className={`inline-block w-2 h-2 rounded-full ${profile.paid ? 'bg-emerald-600' : 'bg-amber-500'}`}></span>
+            {profile.paid ? 'Paid' : 'Awaiting Payment'} · {profile.name}
           </div>
         </div>
         <div className="flex items-center gap-3">
