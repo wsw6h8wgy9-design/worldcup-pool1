@@ -3,23 +3,9 @@ import React, { useState, useEffect } from 'react';
 import { Trophy, Lock, Check, X, AlertCircle, LogOut, Users, DollarSign, Calendar } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
-const SAMPLE_MATCHES = [
-  { id: 'gs1', stage: 'group', label: 'Group A · Match 1', teamA: 'Mexico', teamB: 'Canada', kickoff: '2026-06-11T20:00:00Z' },
-  { id: 'gs2', stage: 'group', label: 'Group A · Match 2', teamA: 'USA', teamB: 'Brazil', kickoff: '2026-06-12T18:00:00Z' },
-  { id: 'gs3', stage: 'group', label: 'Group B · Match 1', teamA: 'France', teamB: 'Germany', kickoff: '2026-06-12T21:00:00Z' },
-  { id: 'gs4', stage: 'group', label: 'Group B · Match 2', teamA: 'Argentina', teamB: 'Spain', kickoff: '2026-06-13T18:00:00Z' },
-  { id: 'gs5', stage: 'group', label: 'Group C · Match 1', teamA: 'England', teamB: 'Portugal', kickoff: '2026-06-13T21:00:00Z' },
-  { id: 'gs6', stage: 'group', label: 'Group C · Match 2', teamA: 'Netherlands', teamB: 'Belgium', kickoff: '2026-06-14T18:00:00Z' },
-  { id: 'r32_1', stage: 'r32', label: 'Round of 32 · Match 1', teamA: 'TBD', teamB: 'TBD', kickoff: '2026-06-29T20:00:00Z' },
-  { id: 'r32_2', stage: 'r32', label: 'Round of 32 · Match 2', teamA: 'TBD', teamB: 'TBD', kickoff: '2026-06-29T23:00:00Z' },
-  { id: 'r16_1', stage: 'r16', label: 'Round of 16 · Match 1', teamA: 'TBD', teamB: 'TBD', kickoff: '2026-07-04T20:00:00Z' },
-  { id: 'qf_1', stage: 'qf', label: 'Quarterfinal 1', teamA: 'TBD', teamB: 'TBD', kickoff: '2026-07-09T20:00:00Z' },
-  { id: 'sf_1', stage: 'sf', label: 'Semifinal 1', teamA: 'TBD', teamB: 'TBD', kickoff: '2026-07-14T20:00:00Z' },
-  { id: 'final', stage: 'final', label: 'Final', teamA: 'TBD', teamB: 'TBD', kickoff: '2026-07-19T20:00:00Z' },
-];
-
 const STAGE_MULTIPLIERS = { group: 1, r32: 2, r16: 3, qf: 4, sf: 5, final: 8 };
 const STAGE_NAMES = { group: 'Group Stage', r32: 'Round of 32', r16: 'Round of 16', qf: 'Quarterfinals', sf: 'Semifinals', final: 'Final' };
+const STAGE_ORDER = ['group', 'r32', 'r16', 'qf', 'sf', 'final'];
 const ENTRY_FEE = 200;
 const ADMIN_FEE_RATE = 0.0485;
 
@@ -39,6 +25,7 @@ export default function App() {
   const [participants, setParticipants] = useState([]);
   const [picks, setPicks] = useState([]);
   const [results, setResults] = useState([]);
+  const [matches, setMatches] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -73,14 +60,16 @@ export default function App() {
   }
 
   async function loadData() {
-    const [{ data: parts }, { data: pks }, { data: res }] = await Promise.all([
+    const [{ data: parts }, { data: pks }, { data: res }, { data: ms }] = await Promise.all([
       supabase.from('participants').select('*').order('name'),
       supabase.from('picks').select('*'),
       supabase.from('results').select('*'),
+      supabase.from('matches').select('*').order('kickoff'),
     ]);
     setParticipants(parts || []);
     setPicks(pks || []);
     setResults(res || []);
+    setMatches(ms || []);
   }
 
   async function logout() {
@@ -94,14 +83,14 @@ export default function App() {
     <div className="min-h-screen bg-white text-slate-900" style={{ fontFamily: 'system-ui, -apple-system, sans-serif' }}>
       <Header view={view} setView={setView} session={session} profile={profile} isAdmin={isAdmin} logout={logout} />
       <main className="max-w-5xl mx-auto px-5 py-8">
-        {view === 'home' && <Home setView={setView} session={session} profile={profile} participants={participants} results={results} />}
+        {view === 'home' && <Home setView={setView} session={session} profile={profile} participants={participants} results={results} matches={matches} />}
         {view === 'rules' && <Rules />}
         {view === 'signup' && !session && <Signup setView={setView} reload={loadData} />}
         {view === 'login' && !session && <Login setView={setView} />}
-        {view === 'picks' && session && profile && <Picks profile={profile} picks={picks} reload={loadData} />}
+        {view === 'picks' && session && profile && <Picks profile={profile} picks={picks} matches={matches} reload={loadData} />}
         {view === 'picks' && session && !profile && <div className="text-sm text-slate-600">Setting up your profile… please refresh in a moment.</div>}
-        {view === 'leaderboard' && <Leaderboard participants={participants} picks={picks} results={results} />}
-        {view === 'admin' && isAdmin && <Admin participants={participants} picks={picks} results={results} reload={loadData} />}
+        {view === 'leaderboard' && <Leaderboard participants={participants} picks={picks} results={results} matches={matches} />}
+        {view === 'admin' && isAdmin && <Admin participants={participants} picks={picks} results={results} matches={matches} reload={loadData} />}
       </main>
       <footer className="border-t border-slate-200 mt-16 py-6 text-center text-xs text-slate-500">
         2026 World Cup Pool · Private Group
@@ -150,7 +139,7 @@ function Header({ view, setView, session, profile, isAdmin, logout }) {
   );
 }
 
-function Home({ setView, session, profile, participants, results }) {
+function Home({ setView, session, profile, participants, results, matches }) {
   const count = participants.length;
   const paid = participants.filter(p => p.paid).length;
   const collected = paid * ENTRY_FEE;
@@ -167,7 +156,7 @@ function Home({ setView, session, profile, participants, results }) {
       <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-8">
         <Stat icon={<Users size={16} />} label="Participants" value={count} sub={`${paid} paid`} />
         <Stat icon={<DollarSign size={16} />} label="Prize Pool" value={`$${Math.round(prizePool).toLocaleString()}`} sub={`from ${paid} entries`} />
-        <Stat icon={<Calendar size={16} />} label="Results In" value={results.length} sub={`of ${SAMPLE_MATCHES.length} matches`} />
+        <Stat icon={<Calendar size={16} />} label="Results In" value={results.length} sub={`of ${matches.length} matches`} />
       </div>
       <div className="grid md:grid-cols-2 gap-6 mb-8">
         <div className="border border-slate-200 rounded-lg p-6">
@@ -255,13 +244,11 @@ function Signup({ setView, reload }) {
     setError(''); setBusy(true);
     if (!name.trim() || !email.trim() || !password.trim()) { setError('All fields required.'); setBusy(false); return; }
     const { data, error: authErr } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
+      email: email.trim(), password,
       options: { data: { name: name.trim() } }
     });
     if (authErr) { setError(authErr.message); setBusy(false); return; }
     if (!data.user) { setError('Sign up failed.'); setBusy(false); return; }
-    // Profile row will be auto-created by handleAuthedUser when session activates
     await reload();
     setView('picks');
   }
@@ -310,7 +297,21 @@ function Login({ setView }) {
   );
 }
 
-function Picks({ profile, picks, reload }) {
+function groupByStage(matches) {
+  const grouped = {};
+  for (const m of matches) {
+    if (!grouped[m.stage]) grouped[m.stage] = [];
+    grouped[m.stage].push(m);
+  }
+  // sort keys by STAGE_ORDER
+  const ordered = {};
+  for (const stage of STAGE_ORDER) {
+    if (grouped[stage]) ordered[stage] = grouped[stage];
+  }
+  return ordered;
+}
+
+function Picks({ profile, picks, matches, reload }) {
   const myPicks = picks.filter(p => p.participant_id === profile.id);
   const initial = Object.fromEntries(myPicks.map(p => [p.match_id, p]));
   const [draft, setDraft] = useState(initial);
@@ -330,7 +331,7 @@ function Picks({ profile, picks, reload }) {
     setSaving(true); setSavedMsg('');
     const rows = [];
     for (const [matchId, pick] of Object.entries(draft)) {
-      const m = SAMPLE_MATCHES.find(x => x.id === matchId);
+      const m = matches.find(x => x.id === matchId);
       if (!m) continue;
       if (new Date(m.kickoff) <= new Date()) continue;
       if (pick && pick.score_a !== undefined && pick.score_b !== undefined) {
@@ -345,7 +346,17 @@ function Picks({ profile, picks, reload }) {
     setTimeout(() => setSavedMsg(''), 2500);
   }
 
-  const byStage = SAMPLE_MATCHES.reduce((acc, m) => { (acc[m.stage] = acc[m.stage] || []).push(m); return acc; }, {});
+  if (matches.length === 0) {
+    return (
+      <div className="max-w-2xl">
+        <div className="border-l-4 border-slate-400 bg-slate-50 p-5 rounded-r-md">
+          <div className="text-sm text-slate-700">No matches loaded yet. The Commissioner will add the schedule shortly.</div>
+        </div>
+      </div>
+    );
+  }
+
+  const byStage = groupByStage(matches);
 
   return (
     <div>
@@ -374,14 +385,15 @@ function Picks({ profile, picks, reload }) {
           </button>
         </div>
       </div>
-      {Object.entries(byStage).map(([stage, matches]) => (
+      {Object.entries(byStage).map(([stage, stageMatches]) => (
         <div key={stage} className="mb-8">
           <div className="flex items-center gap-2 mb-3">
             <h2 className="text-base font-bold">{STAGE_NAMES[stage]}</h2>
             <span className="text-xs px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded font-semibold">×{STAGE_MULTIPLIERS[stage]}</span>
+            <span className="text-xs text-slate-500">{stageMatches.length} matches</span>
           </div>
           <div className="space-y-2">
-            {matches.map(m => {
+            {stageMatches.map(m => {
               const locked = new Date(m.kickoff) <= new Date();
               const p = draft[m.id] || {};
               return (
@@ -393,13 +405,13 @@ function Picks({ profile, picks, reload }) {
                       : <span className="text-xs text-slate-500">{new Date(m.kickoff).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}</span>}
                   </div>
                   <div className="grid grid-cols-[1fr_auto_auto_auto_1fr] items-center gap-2">
-                    <div className="text-right font-semibold">{m.teamA}</div>
+                    <div className="text-right font-semibold">{m.team_a}</div>
                     <input type="number" min="0" max="20" value={p.score_a ?? ''} onChange={e => setPick(m.id, 'score_a', e.target.value)} disabled={locked}
                       className="w-12 text-center text-lg font-bold border border-slate-300 rounded py-1 disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-600" />
                     <div className="text-slate-400">–</div>
                     <input type="number" min="0" max="20" value={p.score_b ?? ''} onChange={e => setPick(m.id, 'score_b', e.target.value)} disabled={locked}
                       className="w-12 text-center text-lg font-bold border border-slate-300 rounded py-1 disabled:bg-slate-100 disabled:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-600" />
-                    <div className="font-semibold">{m.teamB}</div>
+                    <div className="font-semibold">{m.team_b}</div>
                   </div>
                 </div>
               );
@@ -411,14 +423,15 @@ function Picks({ profile, picks, reload }) {
   );
 }
 
-function Leaderboard({ participants, picks, results }) {
+function Leaderboard({ participants, picks, results, matches }) {
   const resultMap = Object.fromEntries(results.map(r => [r.match_id, r]));
+  const matchMap = Object.fromEntries(matches.map(m => [m.id, m]));
   const rows = participants.filter(p => p.paid).map(p => {
     const userPicks = picks.filter(pk => pk.participant_id === p.id);
     let total = 0;
     const stage = { group: 0, r32: 0, r16: 0, qf: 0, sf: 0, final: 0 };
     for (const pk of userPicks) {
-      const m = SAMPLE_MATCHES.find(x => x.id === pk.match_id);
+      const m = matchMap[pk.match_id];
       const r = resultMap[pk.match_id];
       if (m && r) {
         const earned = scorePick(pk, r) * STAGE_MULTIPLIERS[m.stage];
@@ -475,7 +488,7 @@ function Leaderboard({ participants, picks, results }) {
   );
 }
 
-function Admin({ participants, picks, results, reload }) {
+function Admin({ participants, picks, results, matches, reload }) {
   const [tab, setTab] = useState('participants');
   return (
     <div>
@@ -486,8 +499,8 @@ function Admin({ participants, picks, results, reload }) {
         ))}
       </div>
       {tab === 'participants' && <AdminParticipants participants={participants} reload={reload} />}
-      {tab === 'results' && <AdminResults results={results} reload={reload} />}
-      {tab === 'summary' && <AdminSummary participants={participants} picks={picks} results={results} />}
+      {tab === 'results' && <AdminResults results={results} matches={matches} reload={reload} />}
+      {tab === 'summary' && <AdminSummary participants={participants} picks={picks} results={results} matches={matches} />}
     </div>
   );
 }
@@ -536,7 +549,7 @@ function AdminParticipants({ participants, reload }) {
   );
 }
 
-function AdminResults({ results, reload }) {
+function AdminResults({ results, matches, reload }) {
   const initial = Object.fromEntries(results.map(r => [r.match_id, r]));
   const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
@@ -563,6 +576,10 @@ function AdminResults({ results, reload }) {
     setBusy(false);
   }
 
+  if (matches.length === 0) {
+    return <div className="text-sm text-slate-500 italic">No matches loaded. Add matches in the Supabase matches table first.</div>;
+  }
+
   return (
     <div>
       <div className="mb-4 flex items-center justify-between">
@@ -572,7 +589,7 @@ function AdminResults({ results, reload }) {
         </button>
       </div>
       <div className="space-y-2">
-        {SAMPLE_MATCHES.map(m => {
+        {matches.map(m => {
           const r = draft[m.id] || {};
           const filed = r.score_a !== undefined && r.score_b !== undefined;
           return (
@@ -584,13 +601,13 @@ function AdminResults({ results, reload }) {
                 </span>
               </div>
               <div className="grid grid-cols-[1fr_auto_auto_auto_1fr] items-center gap-2">
-                <div className="text-right font-semibold">{m.teamA}</div>
+                <div className="text-right font-semibold">{m.team_a}</div>
                 <input type="number" min="0" value={r.score_a ?? ''} onChange={e => setResult(m.id, 'score_a', e.target.value)}
                   className="w-12 text-center text-lg font-bold border border-slate-300 rounded py-1 focus:outline-none focus:ring-2 focus:ring-emerald-600" />
                 <div className="text-slate-400">–</div>
                 <input type="number" min="0" value={r.score_b ?? ''} onChange={e => setResult(m.id, 'score_b', e.target.value)}
                   className="w-12 text-center text-lg font-bold border border-slate-300 rounded py-1 focus:outline-none focus:ring-2 focus:ring-emerald-600" />
-                <div className="font-semibold">{m.teamB}</div>
+                <div className="font-semibold">{m.team_b}</div>
               </div>
             </div>
           );
@@ -600,7 +617,7 @@ function AdminResults({ results, reload }) {
   );
 }
 
-function AdminSummary({ participants, picks, results }) {
+function AdminSummary({ participants, picks, results, matches }) {
   const paid = participants.filter(p => p.paid).length;
   const unpaid = participants.length - paid;
   const collected = paid * ENTRY_FEE;
@@ -627,8 +644,9 @@ function AdminSummary({ participants, picks, results }) {
       </div>
       <div className="border border-slate-200 rounded-lg p-5">
         <div className="text-xs font-semibold text-slate-500 uppercase tracking-wide mb-3">Activity</div>
+        <Row label="Matches Loaded" value={matches.length} />
         <Row label="Picks Submitted" value={picks.length} />
-        <Row label="Matches Scored" value={`${results.length} / ${SAMPLE_MATCHES.length}`} />
+        <Row label="Matches Scored" value={`${results.length} / ${matches.length}`} />
         <Row label="Avg Picks per Player" value={paid > 0 ? (picks.length / paid).toFixed(1) : '0'} />
       </div>
     </div>
